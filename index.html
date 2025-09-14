@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Středověká osada – grafická mapa</title>
+<style>
+  :root {
+    --bg:#f2e4c9; --ink:#222; --panel:#fff; --border:#555;
+    --meadow:#cfe8a9; --forest:#8cc27a; --river:#7fc8ff; --mount:#c9c9c9;
+    --bush:#b6dd7a; --grid:#00000010;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;
+    background:var(--bg); color:var(--ink); display:flex; gap:16px; padding:16px;
+  }
+  .col{display:flex; flex-direction:column; gap:16px; width:320px}
+  .panel{
+    background:var(--panel); border:2px solid var(--border); border-radius:12px;
+    padding:12px 14px; box-shadow:0 3px 0 #00000008;
+  }
+  h1{margin:0 0 4px; font-size:20px; text-align:center}
+  h2{margin:6px 0; font-size:16px}
+  .stats{display:grid; grid-template-columns:1fr 1fr; gap:6px 10px; font-size:14px}
+  .stats div{display:flex; justify-content:space-between; gap:6px;}
+  .bar{display:flex; gap:6px; flex-wrap:wrap}
+  button{
+    appearance:none; border:2px solid var(--border); background:#fff; padding:6px 10px;
+    border-radius:10px; cursor:pointer; font-weight:600; transition:transform .05s;
+  }
+  button:hover{transform:translateY(-1px)}
+  button:disabled{opacity:.5; cursor:not-allowed}
+  .mode{display:flex; gap:8px; flex-wrap:wrap}
+  .hint{font-size:12px; opacity:.8}
+  /* MAP */
+  .mapWrap{
+    flex:1; min-width:600px; max-width:100%; display:flex; flex-direction:column; gap:8px;
+  }
+  .mapViewport{position:relative; width:100%; max-width:100%; overflow:hidden; border:2px solid var(--border); border-radius:12px; background:#e6d8b6;}
+  .legend{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+  .badge{display:inline-flex; align-items:center; gap:6px; padding:4px 8px; background:#fff;border:1px solid #0001;border-radius:8px; font-size:12px}
+  /* Progress bary */
+  .progressWrap{margin-top:6px; display:flex; flex-direction:column; gap:4px; width:100%;}
+  .progRow{display:flex; align-items:center; gap:6px; font-size:11px;}
+  .progLabel{width:70px; text-align:right; font-weight:600; font-size:11px;}
+  .progBar{flex:1; position:relative; height:10px; background:#00000018; border-radius:6px; overflow:hidden;}
+  .progFill{position:absolute; left:0; top:0; bottom:0; width:0; background:linear-gradient(90deg,#4caf50,#81c784); transition:width .5s;}
+  .progRow.overall .progFill{background:linear-gradient(90deg,#1976d2,#64b5f6);}
+  .progPct{width:76px; font-variant-numeric:tabular-nums; font-size:11px;}
+  .progPct span{display:inline-block; margin-left:4px; opacity:.65; font-size:9px;}
+  svg{background:#e6d8b6; display:block;}
+  #map{width:100%; height:auto; max-width:100%;}
+  @media (max-width:900px){
+    .mapViewport{overflow:auto; -webkit-overflow-scrolling:touch; touch-action:pan-x pan-y;}
+    #map{width:1400px; height:840px; max-width: none;}
+  }
+  .tile{stroke:var(--grid); stroke-width:1}
+  .tile:hover{outline:2px solid #0000}
+  .clickable{cursor:pointer}
+  .label{font-size:10px; fill:#0008; user-select:none}
+  .ghost{opacity:.6; pointer-events:none}
+  .building-emoji{font: 14px/1.1 "Apple Color Emoji","Segoe UI Emoji",sans-serif; pointer-events:none;}
+  .human{transition:transform .9s linear; pointer-events:none}
+  .toast{
+    position:fixed; left:50%; transform:translateX(-50%);
+    bottom:16px; background:#111; color:#fff; padding:8px 12px; border-radius:10px;
+    font-size:13px; opacity:0; transition:.2s; pointer-events:none;
+  }
+  .toast.show{opacity:1; transform:translate(-50%,-6px)}
+  .particle{position:absolute; pointer-events:none; font-size:16px; animation:partPop .8s ease forwards;}
+  @keyframes partPop{0%{transform:translate(var(--x),var(--y)) scale(.4);opacity:0}15%{opacity:1}70%{opacity:1}100%{transform:translate(calc(var(--x) * 1.8), calc(var(--y) * 1.8 - 20px)) scale(.3);opacity:0}}
+  .particles-container{position:fixed; left:0; top:0; width:100%; height:100%; overflow:visible; pointer-events:none;}
+  #winOverlay{position:fixed; inset:0; background:rgba(0,0,0,.78); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px; font-family:inherit; z-index:200; padding:20px; text-align:center;}
+  #winOverlay h2{margin:0; font-size:38px; letter-spacing:1px;}
+  #winOverlay p{margin:0; font-size:18px;}
+  #winOverlay button{font-size:16px;}
+  #winOverlay{display:none;}
+  /* ====== Mobile responsivní úpravy ====== */
+  .menuToggle{display:none; position:fixed; top:8px; left:8px; z-index:50; background:#fff; border:2px solid var(--border); border-radius:10px; padding:6px 10px; font-weight:700;}
+  @media (max-width: 900px){
+    body{flex-direction:column; padding:8px; gap:8px;}
+    .col{width:auto; order:1;}
+    .mapWrap{min-width:0; max-width:none; order:2;}
+    h1{font-size:18px;}
+    button{padding:10px 14px; font-size:16px;}
+    .stats{grid-template-columns:1fr 1fr; font-size:15px;}
+    svg{height:64vh;}
+    .menuToggle{display:block;}
+    body.panel-collapsed .col{display:none;}
+    body.panel-collapsed .mapWrap svg{height:78vh;}
+    #centerBtn{display:block;}
+    /* legenda posunuta níže pod hamburger (fixní tlačítko má cca 40px) */
+    .legend{margin-left:94px; position:relative; z-index:1;}
+  }
+</style>
+</head>
+<body>
+  <div id="particles" class="particles-container"></div>
+  <button id="menuToggle" class="menuToggle">☰ Menu</button>
+  <div class="col">
+    <div class="panel">
+      <h1>Středověká osada</h1>
+      <div class="stats" id="stats">
+        <!-- vyplní JS -->
+      </div>
+      <div class="bar">
+        <button id="recruitBtn">Naverbovat člověka (2 🍎 + 1 💧)</button>
+        <button id="gatherModeBtn">Režim: Ruční sběr</button>
+      </div>
+      <div class="hint">Tip: Klikni na <b>les/řeku/hory/keře</b> pro rychlý sběr. Stavby umísťuj na vhodný terén. Každá stavba potřebuje 1 člověka.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Stavby</h2>
+      <div class="mode">
+          <button data-build="house">🏠 Dům (10 🪵, 5 🧱) – <span class="hint">louka</span></button>
+        <button data-build="farm">🏡 Farma (10 🪵, 5 🧱) – <span class="hint">louka</span></button>
+        <button data-build="sawmill">🪓 Pila (15 🪵, 10 🪨) – <span class="hint">les</span></button>
+  <button data-build="mine">⛏️ Důl (20 🪨, 10 🪵) – <span class="hint">hory</span></button>
+        <button data-build="well">⛲ Studna (10 🪵, 5 🪨) – <span class="hint">u řeky/louka</span></button>
+      </div>
+      <div class="hint">Farma vyrábí 🍎, ale spotřebuje 💧. Pila vyrábí 🪵, spotřebuje 🍎. Důl střídavě těží ⛓️/🪨, spotřebuje 🍎 + 💧. Studna dává 💧, bez spotřeby.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Postaveno</h2>
+      <ul id="builtList" style="margin:6px 0 0 16px; padding:0 0 8px 0;"></ul>
+    </div>
+  </div>
+
+  <div class="mapWrap">
+    <div class="legend" id="legend"></div>
+    <div class="mapViewport">
+      <!-- SVG mapa generovaná skriptem -->
+      <svg id="map" viewBox="0 0 1000 600" aria-label="Mapa osady"></svg>
+      <button id="centerBtn" style="position:absolute; top:8px; right:8px; z-index:10; background:#fff; border:2px solid var(--border); border-radius:8px; padding:4px 8px; font-size:12px; cursor:pointer; display:none;">Center</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="winOverlay" aria-modal="true" role="dialog">
+    <h2>🎉 Gratulace!</h2>
+    <p id="winMsg"></p>
+    <button id="reloadBtn">Hrát znovu</button>
+  </div>
+
+<script>
+/* =================== Herní stav =================== */
+const S = {
+  res: { water:20, food:20, wood:20, stone:20, clay:20, iron:20 },
+  people: { idle:1, total:1 },
+  buildings: [],
+  tickMs: 1000, // zrychlený takt (1s) aby byl pohyb lidí viditelnější
+  mode: "gather", // "gather" | "build:farm" | ...
+  humans: [], // {id, x, y, targetX, targetY, busy, role}
+  debugHumans:false,
+  startTime: null,
+  won:false,
+};
+
+function housingCapacity(){
+  // Radnice pojme 2 lidi implicitně
+  let cap = 2;
+  S.buildings.forEach(b=>{
+    if(b.key==='house') cap += b.upgraded ? 4 : 2;
+  });
+  return cap;
+}
+
+/* =================== Parametry staveb =================== */
+const BUILDINGS = {
+  cityhall: {
+    name:"Radnice", emoji:"🏰", cost:{}, terrain:["meadow"], needs:0,
+    produces:()=>({}), consumes:()=>({}), placeOnce:true,
+  },
+  house: {
+    name:"Dům", emoji:"🏠", cost:{ wood:10, clay:5 }, terrain:["meadow"],
+    needs:0, // nevyžaduje pracovníka – pouze kapacita bydlení
+    produces:()=>({}), consumes:()=>({})
+  },
+  farm: {
+    name:"Farma", emoji:"🏡", cost:{ wood:10, clay:5 }, terrain:["meadow"],
+    needs:1,
+    produces:()=>({ food: +2 }),
+    consumes:()=>({ water: +1 })
+  },
+  sawmill: {
+    name:"Pila", emoji:"🪓", cost:{ wood:15, stone:10 }, terrain:["forest"],
+    needs:1,
+    produces:()=>({ wood: +2 }),
+    consumes:()=>({ food: +1 })
+  },
+  mine: {
+    name:"Důl", emoji:"⛏️", cost:{ stone:20, wood:10 }, terrain:["mountain"],
+    needs:1,
+    // střídá železo/kámen
+    produces:(b)=> (b._alt = !b._alt, b._alt ? { iron:+2 } : { stone:+2 }),
+    consumes:()=>({ food:+1, water:+1 })
+  },
+  well: {
+    name:"Studna", emoji:"⛲", cost:{ wood:10, stone:5 }, terrain:["meadow","river"],
+    needs:1,
+    produces:()=>({ water:+2 }),
+    consumes:()=>({})
+  }
+};
+const UPGRADE_COST = { iron:50, wood:50 };
+const HOUSE_UPGRADE_COST = { wood:20, clay:20 };
+
+/* =================== Mapa (grid) =================== */
+const cols = 20, rows = 12;
+const W = 1000, H = 600, tileW = W/cols, tileH=H/rows;
+const mapEl = document.getElementById("map");
+let humansLayer = null;
+const tiles = []; // {x,y,type,hasBush?,cooldown, buildingId?}
+
+function rand(seed){ return Math.abs(Math.sin(seed*9301+49297)*233280)%1; }
+
+function genMap(){
+  // základ: louka
+  for(let y=0;y<rows;y++){
+    for(let x=0;x<cols;x++){
+      tiles.push({x,y,type:"meadow",bush:false,cool:0,bId:null});
+    }
+  }
+  // řeka – meandrující svislý pás
+  let rx = Math.floor(cols*0.15);
+  for(let y=0;y<rows;y++){
+    for(let dx=-1; dx<=1; dx++){
+      const cx = Math.min(cols-1, Math.max(0, rx+dx));
+      tiles[y*cols+cx].type="river";
+    }
+    rx += (Math.random()<0.5?0: (Math.random()<0.5?1:-1));
+    rx = Math.min(cols-2, Math.max(1, rx));
+  }
+  // hory – vpravo nahoře
+  for(let y=0;y<rows;y++){
+    for(let x=Math.floor(cols*0.6); x<cols; x++){
+      if(rand(x*31+y*7) > 0.4) tiles[y*cols+x].type="mountain";
+    }
+  }
+  // les – vlevo a dole
+  for(let y=Math.floor(rows*0.4);y<rows;y++){
+    for(let x=0;x<Math.floor(cols*0.55);x++){
+      if(rand(x*13+y*19)>0.45 && tiles[y*cols+x].type==="meadow") tiles[y*cols+x].type="forest";
+    }
+  }
+  // keře – náhodně na louce
+  tiles.forEach(t=>{
+    if(t.type==="meadow" && Math.random()<0.08) t.bush=true;
+  });
+}
+genMap();
+
+/* =================== Render mapy =================== */
+function colorFor(t){
+  return t==="meadow"? "var(--meadow)":
+         t==="forest"? "var(--forest)":
+         t==="river"? "var(--river)":
+         "var(--mount)";
+}
+function labelFor(t){ return {meadow:"", forest:"🌲", river:"", mountain:"⛰️"}[t] }
+
+function drawMap(){
+  // pokud ještě není vrstva lidí, vytvoř ji (bude na konci DOM, aby byla nad ostatními)
+  if(!humansLayer){
+    humansLayer = document.createElementNS("http://www.w3.org/2000/svg","g");
+    humansLayer.setAttribute('id','humansLayer');
+    mapEl.appendChild(humansLayer);
+  }
+  // odstraníme všechny kromě humansLayer
+  [...mapEl.childNodes].forEach(n=>{ if(n!==humansLayer) mapEl.removeChild(n); });
+  // pozadí gridu
+  for(let y=0;y<rows;y++){
+    for(let x=0;x<cols;x++){
+      const t = tiles[y*cols+x];
+      const g = svgEl("g",{});
+      const r = svgEl("rect",{
+        x:x*tileW, y:y*tileH, width:tileW, height:tileH,
+        fill: colorFor(t.type), class:"tile clickable"
+      });
+      r.addEventListener("click", ()=> onTileClick(t));
+      g.appendChild(r);
+
+      // cooldown indikátor
+      if(t.cool && t.cool>0){
+        const cd = svgEl("rect",{
+          x:x*tileW, y:y*tileH, width:tileW, height:tileH,
+          fill:"#0007", rx:8, ry:8,
+          'pointer-events':'none'
+        });
+        g.appendChild(cd);
+        const tx = svgEl("text",{
+          x:x*tileW+tileW/2, y:y*tileH+tileH/2+6, class:"label",
+          'text-anchor':"middle", 'font-size':"22px", fill:"#fff",
+          'pointer-events':'none'
+        });
+        tx.textContent = t.cool;
+        g.appendChild(tx);
+      }
+
+      // label (emoji les/hory)
+      const lab = labelFor(t.type);
+      if(lab){
+        const tx = svgEl("text",{
+          x:x*tileW+tileW*0.08, y:y*tileH+tileH*0.28, class:"label building-emoji"
+        });
+        tx.textContent = lab;
+        g.appendChild(tx);
+      }
+      // keře
+      if(t.bush){
+        const b = svgEl("text",{
+          x:x*tileW+tileW*0.6, y:y*tileH+tileH*0.6, class:"building-emoji"
+        });
+        b.textContent="🌿";
+        g.appendChild(b);
+      }
+      // stavba emoji později (při update)
+      mapEl.appendChild(g);
+    }
+  }
+  // po vykreslení dlaždic nakresli stavby
+  refreshBuildingsOnMap();
+  // zajisti, že vrstva lidí je úplně nahoře
+  mapEl.appendChild(humansLayer);
+}
+function refreshBuildingsOnMap(){
+  // smazat staré emoji staveb
+  [...mapEl.querySelectorAll(".bld")].forEach(n=>n.remove());
+  S.buildings.forEach(b=>{
+    const t = tiles.find(t=>t.bId===b.id);
+    if(!t) return;
+    const x=t.x, y=t.y;
+    const e = svgEl("text",{
+      x:x*tileW+tileW*0.35, y:y*tileH+tileH*0.65, class:"building-emoji bld"
+    });
+    e.textContent = b.emoji;
+    if(b.upgraded){
+      // zvětši ikonu u vylepšené stavby (použij větší font a lehce posuň kvůli centru)
+      e.setAttribute('style','font-size:22px');
+      // jemný posun aby větší ikona nepřepadala
+      e.setAttribute('x', x*tileW+tileW*0.30);
+      e.setAttribute('y', y*tileH+tileH*0.66);
+    }
+    mapEl.appendChild(e);
+  });
+}
+function svgEl(tag, attrs){
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  Object.entries(attrs).forEach(([k,v])=> el.setAttribute(k, v));
+  return el;
+}
+
+function refreshHumansOnMap(){
+  // Seskupíme lidi podle souřadnic a při více lidech na jednom poli je horizontálně rozestoupíme.
+  const groups = {};
+  S.humans.forEach(h=>{
+    const key = h.x+"_"+h.y;
+    (groups[key] ||= []).push(h);
+  });
+  Object.values(groups).forEach(group=>{
+    const n = group.length;
+    group.forEach((h,i)=>{
+      let node = humansLayer.querySelector(`.human[data-id="${h.id}"]`);
+      const baseX = h.x*tileW + tileW*0.55;
+      const baseY = h.y*tileH + tileH*0.40;
+      // rozestup – škálujeme podle počtu, základ 14px
+      let offsetX = 0, offsetY = 0;
+      if(n>1){
+        const spacing = 14; // px
+        // rovnoměrně kolem středu: index - (n-1)/2
+        offsetX = (i - (n-1)/2)*spacing;
+        // pokud hodně (>=4), střídavě lehce posuň řádky ve vertikále pro přehlednost
+        if(n>=4){
+          const row = i % 2; // 0/1
+            offsetY = row===0 ? -6 : 6;
+        }
+      }
+      const px = baseX + offsetX;
+      const py = baseY + offsetY;
+      if(!node){
+        node = svgEl('text',{
+          class: 'building-emoji human',
+          'data-id': h.id,
+          x: 0,
+          y: 0
+        });
+        node.textContent='🧑';
+        node.style.transition='none';
+        node.setAttribute('transform', `translate(${px},${py})`);
+        humansLayer.appendChild(node);
+        requestAnimationFrame(()=>{ node.style.transition='transform .9s linear'; });
+      } else {
+        node.setAttribute('transform', `translate(${px},${py})`);
+      }
+    });
+  });
+  // Úklid: odstranění uzlů mrtvých lidí
+  [...humansLayer.querySelectorAll('.human')].forEach(n=>{
+    const id = n.getAttribute('data-id');
+    if(!S.humans.find(h=>h.id===id)) n.remove();
+  });
+}
+
+/* =================== UI – levý panel =================== */
+const statsEl = document.getElementById("stats");
+const builtList = document.getElementById("builtList");
+const toastEl = document.getElementById("toast");
+// vytvoříme debug kontejner pro lidi
+let humansDebugEl = document.getElementById('humansDebug');
+if(!humansDebugEl){
+  humansDebugEl = document.createElement('div');
+  humansDebugEl.id='humansDebug';
+  humansDebugEl.className='panel';
+  humansDebugEl.style.fontSize='12px';
+  humansDebugEl.style.display='none';
+  humansDebugEl.innerHTML='<h2>Lidé (debug)</h2><div id="humansDbgBody"></div>';
+  document.querySelector('.col').appendChild(humansDebugEl);
+}
+
+function renderStats(){
+  const R=S.res,P=S.people;
+  // pracovníci na cestě k nové stavbě (awaitingArrival) počítáme jako stále volní pro zobrazení
+  const travelling = S.buildings.filter(b=>b.workerId && b.awaitingArrival).length;
+  const displayIdle = P.idle + travelling; // P.idle už nezahrnuje ty, kteří byli přiřazeni a jdou na místo
+  statsEl.innerHTML = `
+    <div><span>💧 Voda</span><b id="v-water">${R.water}</b></div>
+    <div><span>🍎 Jídlo</span><b>${R.food}</b></div>
+    <div><span>🪵 Dřevo</span><b>${R.wood}</b></div>
+    <div><span>🪨 Kámen</span><b>${R.stone}</b></div>
+    <div><span>🧱 Hlína</span><b>${R.clay}</b></div>
+    <div><span>⛓️ Železo</span><b>${R.iron}</b></div>
+    <div><span>👥 Lidé</span><b>${displayIdle} volní / ${P.total} (kap: ${housingCapacity()})</b></div>
+    <div><span>⏱️ Takt</span><b>${(S.tickMs/1000).toFixed(1)} s</b></div>
+  `;
+  // Progress bary k výhře (cílová hodnota 200)
+  const goal = 200;
+  const resources = [
+    { key:'water', label:'Voda', icon:'💧'},
+    { key:'food', label:'Jídlo', icon:'🍎'},
+    { key:'wood', label:'Dřevo', icon:'🪵'},
+    { key:'stone', label:'Kámen', icon:'🪨'},
+    { key:'clay', label:'Hlína', icon:'🧱'},
+    { key:'iron', label:'Železo', icon:'⛓️'},
+  ];
+  const percents = resources.map(r=> Math.min(100, Math.floor((S.res[r.key]/goal)*100)) );
+  const avg = Math.floor( percents.reduce((a,b)=>a+b,0) / percents.length );
+  const min = Math.min(...percents);
+  // vytvořit wrapper pokud není
+  let pw = document.getElementById('progressWrapper');
+  if(!pw){
+    pw = document.createElement('div');
+    pw.id='progressWrapper';
+    pw.className='progressWrap';
+    statsEl.parentElement.appendChild(pw);
+  }
+  // slož jednotlivé řádky
+  const rowsHtml = resources.map((r,i)=>{
+    const val = S.res[r.key];
+    const pct = percents[i];
+    return `<div class="progRow" data-res="${r.key}">
+      <div class="progLabel">${r.icon} ${r.label}</div>
+      <div class="progBar"><div class="progFill" style="width:${pct}%"></div></div>
+      <div class="progPct">${val}/${goal} (${pct}%)</div>
+    </div>`;
+  }).join('');
+  pw.innerHTML = rowsHtml + `<div class="progRow overall"><div class="progLabel">🏁 Celkem</div><div class="progBar"><div class="progFill" style="width:${avg}%"></div></div><div class="progPct">${avg}% <span>min ${min}%</span></div></div>`;
+  // Povolit/zakázat stavební tlačítka podle surovin
+  document.querySelectorAll('[data-build]').forEach(btn=>{
+    const key = btn.getAttribute('data-build');
+    const B = BUILDINGS[key];
+    if(!B){ btn.disabled=true; return; }
+    const affordable = Object.entries(B.cost||{}).every(([resKey, val])=> (S.res[resKey]||0) >= val);
+    // Pokud už je zvolen build mód a tlačítko by se vyplo, ponecháme disabled (uživatel může přepnout zpět na gather).
+    btn.disabled = !affordable;
+  });
+  builtList.innerHTML = S.buildings.map(b=>{
+    let statusIcon = "⚪";
+    if(b.active) statusIcon = "🟢"; else if(b.workerId && b.awaitingArrival) statusIcon = "🚶"; // worker na cestě
+    const worker = b.workerId ? "🧑" : "";
+    const upg = b.upgraded ? '⭐' : '';
+    let upgBtn = '';
+    if(!b.upgraded && b.key!=='cityhall' && b.key!=='well'){
+      if(b.key==='house'){
+        const canH = Object.entries(HOUSE_UPGRADE_COST).every(([rk,rv])=> (S.res[rk]||0) >= rv);
+        upgBtn = `<button class="miniUpg" data-upg="${b.id}" ${canH?'' :'disabled'}>Upgrade (20 🪵, 20 🧱)</button>`;
+      } else {
+        const can = Object.entries(UPGRADE_COST).every(([rk,rv])=> (S.res[rk]||0) >= rv);
+        upgBtn = `<button class="miniUpg" data-upg="${b.id}" ${can?'' :'disabled'}>Upgrade (50 ⛓️, 50 🪵)</button>`;
+      }
+    }
+    let extra = '';
+    if(b.key==='house'){
+      extra = `<span class="hint">kap: ${b.upgraded?4:2}</span>`;
+    } else {
+      extra = `<span class="hint">(${b.terrain})</span>`;
+    }
+    return `<li data-bid="${b.id}">${statusIcon} ${b.emoji} <b>${b.name}${upg}</b> ${worker}${b.workerId2?"🧑":""} ${extra} ${upgBtn}</li>`;
+  }).join("");
+  // přidat handlery na upgrade tlačítka
+  builtList.querySelectorAll('button.miniUpg').forEach(btn=>{
+    btn.onclick = ()=>{
+      const id = btn.getAttribute('data-upg');
+      upgradeBuilding(id);
+    };
+  });
+  if(S.debugHumans){
+    const body = S.humans.map(h=>{
+      const role = h.role||'idle';
+      return `<div>👤 <b>${h.id}</b> pos (${h.x},${h.y}) ➜ (${h.targetX},${h.targetY}) <span class="hint">${role}</span></div>`;
+    }).join("");
+    const dbgBody = document.getElementById('humansDbgBody');
+    if(dbgBody) dbgBody.innerHTML = body || '<i>Žádní lidé</i>';
+    humansDebugEl.style.display='block';
+  } else {
+    humansDebugEl.style.display='none';
+  }
+  // aktualizuj kompaktní legendu
+  renderLegendSummary();
+}
+function renderLegendSummary(){
+  const leg = document.getElementById('legend');
+  if(!leg) return;
+  const R = S.res;
+  const cap = housingCapacity();
+  const humans = `${S.people.total}/${cap}`;
+  // kompaktní zobrazení: voda, jídlo, dřevo, kámen, hlína, železo + lidé
+  leg.innerHTML = `
+    <span class="badge">💧 ${R.water}</span>
+    <span class="badge">🍎 ${R.food}</span>
+    <span class="badge">🪵 ${R.wood}</span>
+    <span class="badge">🪨 ${R.stone}</span>
+    <span class="badge">🧱 ${R.clay}</span>
+    <span class="badge">⛓️ ${R.iron}</span>
+    <span class="badge">👥 ${humans}</span>
+  `;
+}
+function toast(msg){
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  setTimeout(()=>toastEl.classList.remove("show"), 1200);
+}
+
+/* =================== Ovládání módů =================== */
+document.getElementById("gatherModeBtn").onclick=()=>{
+  S.mode="gather"; toast("Režim ručního sběru");
+};
+document.querySelectorAll("[data-build]").forEach(btn=>{
+  btn.addEventListener("click", ()=>{
+    const t = btn.getAttribute("data-build");
+    S.mode = "build:"+t;
+    toast("Zvoleno stavění: "+BUILDINGS[t].name);
+  });
+});
+document.getElementById("recruitBtn").onclick=()=>{
+  const cityTile = tiles.find(tt=>tt.bId==="cityhall");
+  if(!cityTile){ toast("Radnice chybí!"); return; }
+  if(S.people.total >= housingCapacity()) { toast('Chybí kapacita bydlení! Postav nebo upgraduj dům.'); return; }
+  if(pay({food:2, water:1})){
+    S.people.total++; S.people.idle++;
+    const hid = "h"+S.humans.length;
+    S.humans.push({ id:hid, x:cityTile.x, y:cityTile.y, targetX:cityTile.x, targetY:cityTile.y, busy:false, role:"idle" });
+    renderStats(); toast("Naverbován nový člověk 👤");
+    updateActivity();
+    drawMap();
+    refreshHumansOnMap();
+  }else{
+    toast("Chybí suroviny pro nábor!");
+  }
+};
+
+/* =================== Interakce s dlaždicí =================== */
+function onTileClick(tile){
+  if(S.mode==="gather"){
+    manualGather(tile);
+    return;
+  }
+  if(S.mode.startsWith("build:")){
+    const key = S.mode.split(":")[1];
+    tryBuildOnTile(key, tile);
+  }
+}
+
+function manualGather(t){
+  if(t.cool>0){ toast("Tahle dlaždice si odpočívá…"); return; }
+  let gained = null;
+  if(t.type==="forest"){ S.res.wood++; gained="🪵 +1"; }
+  else if(t.type==="river"){ S.res.water++; gained="💧 +1"; }
+  else if(t.type==="mountain"){ S.res.stone++; gained="🪨 +1"; }
+  else if(t.bush){ S.res.food++; gained="🍎 +1"; }
+  else if(t.type==="meadow"){ S.res.clay++; gained="🧱 +1"; }
+  if(gained){ t.cool=2; renderStats(); drawMap(); toast("Sběr: "+gained); }
+}
+
+function canPlace(buildKey, t){
+  const B = BUILDINGS[buildKey];
+  if(!B) return false;
+  // pouze jedna instance pokud placeOnce
+  if(B.placeOnce && S.buildings.some(b=>b.key===buildKey)) return false;
+  if(!B.terrain.includes(t.type)) {
+    // speciální pravidlo pro studnu – může být na louce sousedící s řekou
+    if(buildKey==="well" && t.type==="meadow" && anyNeighbor(t,(n)=>n.type==="river")) return true;
+    return false;
+  }
+  if(t.bId) return false;
+  return true;
+}
+
+function anyNeighbor(t, pred){
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  return dirs.some(([dx,dy])=>{
+    const nx=t.x+dx, ny=t.y+dy;
+    if(nx<0||ny<0||nx>=cols||ny>=rows) return false;
+    return pred(tiles[ny*cols+nx]);
+  });
+}
+
+function upgradeBuilding(id){
+  const b = S.buildings.find(x=>x.id===id);
+  if(!b) return;
+  if(b.upgraded){ toast('Už je vylepšeno'); return; }
+  if(b.key==='cityhall' || b.key==='well'){ toast('Tuto stavbu nelze vylepšit'); return; }
+  if(b.key==='house'){
+    // cena domu
+    for(const k in HOUSE_UPGRADE_COST){ if((S.res[k]||0) < HOUSE_UPGRADE_COST[k]) { toast('Chybí suroviny na upgrade domu'); return; } }
+    for(const k in HOUSE_UPGRADE_COST){ S.res[k]-=HOUSE_UPGRADE_COST[k]; }
+    b.upgraded=true;
+    // kapacita domu z 2 na 4
+    toast('Dům vylepšen – kapacita +2 (nyní 4)');
+    renderStats();
+    refreshBuildingsOnMap();
+    return;
+  }
+  // výrobní stavby
+  for(const k in UPGRADE_COST){ if((S.res[k]||0) < UPGRADE_COST[k]) { toast('Chybí suroviny na upgrade'); return; } }
+  for(const k in UPGRADE_COST){ S.res[k]-=UPGRADE_COST[k]; }
+  b.upgraded = true;
+  b.capacity = 2;
+  if(S.people.idle>0 && !b.workerId2){
+    const free = S.humans.find(h=>!h.role || h.role==='idle');
+    if(free){
+      b.workerId2 = free.id; b.awaitingArrival2 = true; S.people.idle--;
+      const btile = tiles.find(t=>t.bId===b.id);
+      if(btile){ free.role='worker:'+b.id; free.targetX=btile.x; free.targetY=btile.y; }
+    }
+  }
+  renderStats();
+  toast('Upgrade dokončen – kapacita +1, vyšší produkce');
+  updateActivity();
+  refreshBuildingsOnMap();
+}
+
+// úprava částic: pokud se použije větší mapa ve scrollu, funkce spawnUpgradeParticles zůstává beze změny
+// (případně by se mohla přepočítat relativně k mapViewport, viz budoucí rozšíření)
+
+function tryBuildOnTile(buildKey, t){
+  const B = BUILDINGS[buildKey];
+  if(!canPlace(buildKey,t)){ toast("Nelze umístit sem."); return; }
+  if(!pay(B.cost)){ toast("Nedostatek surovin na stavbu!"); return; }
+  const id = "b"+Math.random().toString(36).slice(2,8);
+  t.bId = id;
+  let workerId = null;
+  let awaitingArrival = false;
+  if(B.needs>0 && S.people.idle>0){
+    const free = S.humans.find(h=>!h.role || h.role==="idle");
+    if(free){
+      workerId = free.id;
+      awaitingArrival = true;
+      free.role = "worker:"+id;
+      free.targetX = t.x; free.targetY = t.y;
+      S.people.idle--;
+    }
+  }
+  const b = { id, key:buildKey, name:B.name, emoji:B.emoji, terrain:t.type, active:false, awaitingArrival, _alt:false, workerId, upgraded:false, capacity:1, workerId2:null, awaitingArrival2:false };
+  S.buildings.push(b);
+  refreshBuildingsOnMap();
+  renderStats();
+  updateActivity();
+  toast("Postaveno: "+B.name+" "+(workerId?"(pracovník na cestě)":"(čeká na pracovníka)") );
+  // po stavbě přepnout zpět na sběr – je to pohodlnější
+  S.mode="gather";
+}
+
+/* =================== Ekonomika: platba, tick =================== */
+function pay(cost){
+  // ověř
+  for(const k in cost){ if((S.res[k]||0) < cost[k]) return false; }
+  // strhni
+  for(const k in cost){ S.res[k]-=cost[k]; }
+  renderStats();
+  return true;
+}
+
+function mergeResources(delta){
+  for(const k in delta){ S.res[k]=(S.res[k]||0)+(delta[k]||0); }
+}
+
+function canConsume(b){
+  const cons = BUILDINGS[b.key].consumes(b);
+  for(const k in cons){ if((S.res[k]||0) < cons[k]) return false; }
+  return true;
+}
+
+function doConsume(b){
+  const cons = BUILDINGS[b.key].consumes(b);
+  // pokud upgrade: 2x spotřeba
+  const mult = b.upgraded ? 2 : 1;
+  for(const k in cons){ S.res[k]-=cons[k]*mult; }
+}
+
+function doProduce(b){
+  const prod = BUILDINGS[b.key].produces(b);
+  // pokud upgrade: 3x produkce
+  const mult = b.upgraded ? 3 : 1;
+  const scaled = {};
+  for(const k in prod){ scaled[k] = prod[k]*mult; }
+  mergeResources(scaled);
+}
+
+function updateActivity(){
+  // pokus se aktivovat neaktivní stavby, pokud jsou volní lidé
+  S.buildings.forEach(b=>{
+    if(BUILDINGS[b.key] && BUILDINGS[b.key].needs===0) return; // domy a radnice / studna bez potřeby?
+    // přidělení prvního pracovníka
+    if(!b.active && !b.workerId && S.people.idle>0){
+      const free = S.humans.find(h=>!h.role || h.role==="idle");
+      if(free){
+        b.workerId = free.id; b.awaitingArrival = true; S.people.idle--;
+        const btile = tiles.find(t=>t.bId===b.id);
+        if(btile){ free.role="worker:"+b.id; free.targetX=btile.x; free.targetY=btile.y; }
+      }
+    }
+    // pokud upgrade a ještě není druhý pracovník
+    if(b.upgraded && !b.workerId2 && S.people.idle>0){
+      const free2 = S.humans.find(h=>!h.role || h.role==="idle");
+      if(free2){
+        b.workerId2 = free2.id; b.awaitingArrival2 = true; S.people.idle--;
+        const btile = tiles.find(t=>t.bId===b.id);
+        if(btile){ free2.role="worker:"+b.id; free2.targetX=btile.x; free2.targetY=btile.y; }
+      }
+    }
+  });
+  renderStats();
+}
+
+const loopId = setInterval(()=>{
+  // aktivace staveb po příchodu pracovníka
+  S.buildings.forEach(b=>{
+    if(!b.active && b.workerId && b.awaitingArrival){
+      const worker = S.humans.find(h=>h.id===b.workerId);
+      const btile = tiles.find(t=>t.bId===b.id);
+      let firstArrived = worker && btile && worker.x===btile.x && worker.y===btile.y;
+      if(firstArrived){ b.awaitingArrival = false; }
+      let secondArrived = true; // default pokud není potřeba
+      if(b.upgraded){
+        // zajistit druhého
+        if(b.workerId2){
+          const w2 = S.humans.find(h=>h.id===b.workerId2);
+          secondArrived = w2 && w2.x===btile.x && w2.y===btile.y;
+          if(secondArrived) b.awaitingArrival2=false;
+        } else secondArrived=false;
+      }
+      if(firstArrived && secondArrived){ b.active = true; }
+    }
+  });
+  // tick – každá aktivní stavba spotřebuje a vyrobí
+  S.buildings.forEach(b=>{
+    if(!b.active) return;
+    if(!canConsume(b)){
+      // deaktivujeme kvůli nedostatku zdrojů; uvolnění pracovníka proběhne níže ve speciální sekci
+      b.active=false;
+      return;
+    }
+    doConsume(b);
+    doProduce(b);
+  });
+  // u staveb které se staly neaktivní uvolni pracovníka (pokud je přiřazen)
+  S.buildings.forEach(b=>{
+    // neuvolňovat pokud pracovník teprve jde (awaitingArrival)
+    if(!b.active){
+      // první
+      if(b.workerId && !b.awaitingArrival){
+        const h1 = S.humans.find(x=>x.id===b.workerId);
+        if(h1){
+          h1.role="idle"; const cityTile = tiles.find(tt=>tt.bId==="cityhall");
+          if(cityTile){ h1.targetX=cityTile.x; h1.targetY=cityTile.y; }
+        }
+        b.workerId=null; S.people.idle++;
+      }
+      // druhý (pokud byl)
+      if(b.workerId2 && !b.awaitingArrival2){
+        const h2 = S.humans.find(x=>x.id===b.workerId2);
+        if(h2){
+          h2.role="idle"; const cityTile = tiles.find(tt=>tt.bId==="cityhall");
+          if(cityTile){ h2.targetX=cityTile.x; h2.targetY=cityTile.y; }
+        }
+        b.workerId2=null; S.people.idle++;
+      }
+    }
+  });
+  // náhodné courání volných (idle) lidí: pokud stojí, občas vyber nové sousední pole
+  S.humans.forEach(h=>{
+    if((!h.role || h.role==="idle") && h.x===h.targetX && h.y===h.targetY){
+      if(Math.random()<0.28){ // ~28% šance každý takt => průměrně jednou za pár sekund
+        const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+        const opts = dirs.map(([dx,dy])=>({nx:h.x+dx, ny:h.y+dy}))
+          .filter(p=>p.nx>=0 && p.ny>=0 && p.nx<cols && p.ny<rows)
+          .filter(p=>{
+            const tt = tiles[p.ny*cols+p.nx];
+            // vyhni se řece kvůli vizuální logice; jinak umožni vše
+            return tt.type!=="river";
+          });
+        if(opts.length){
+          const pick = opts[Math.floor(Math.random()*opts.length)];
+            h.targetX=pick.nx; h.targetY=pick.ny;
+        }
+      }
+    }
+  });
+  // pohyb lidí 1 políčko směrem k cíli
+  S.humans.forEach(h=>{
+    if(h.x!==h.targetX || h.y!==h.targetY){
+      if(h.x<h.targetX) h.x++;
+      else if(h.x>h.targetX) h.x--;
+      else if(h.y<h.targetY) h.y++;
+      else if(h.y>h.targetY) h.y--;
+    }
+  });
+  // ochlazení dlaždic
+  tiles.forEach(t=>{ if(t.cool>0) t.cool--; });
+  renderStats();
+  drawMap();
+  refreshHumansOnMap();
+  checkWin();
+}, S.tickMs);
+
+/* =================== Start hry =================== */
+function placeCityHallAndWell(){
+  // Radnice – najdi pěkné místo na louce blízko středu
+  const cx=Math.floor(cols/2), cy=Math.floor(rows/2);
+  const candidates = [
+    tiles[cy*cols+cx],
+    tiles[(cy+1)*cols+cx],
+    tiles[(cy-1)*cols+cx],
+    tiles[cy*cols+(cx+1)],
+    tiles[cy*cols+(cx-1)]
+  ].filter(Boolean).filter(t=>t.type==="meadow" && !t.bId);
+  const t = candidates[0] || tiles.find(tt=>tt.type==="meadow");
+  const id = "cityhall";
+  t.bId=id;
+  S.buildings.push({ id, key:"cityhall", name:"Radnice", emoji:"🏰", terrain:t.type, active:true });
+  // první člověk na radnici
+  if(!S.humans.find(h=>h.id==="h0")){
+    S.humans.push({ id:"h0", x:t.x, y:t.y, targetX:t.x, targetY:t.y, busy:false, role:"idle" });
+  }
+
+  // Studna – najdi vhodné místo (louka nebo u řeky, bez stavby)
+  let wellTile = tiles.find(tt=>tt.type==="meadow" && !tt.bId && anyNeighbor(tt, n=>n.type==="river"));
+  if(!wellTile) wellTile = tiles.find(tt=>tt.type==="meadow" && !tt.bId);
+  if(wellTile){
+    const wid = "well0";
+    wellTile.bId = wid;
+    // Studna začíná neaktivní - potřebuje pracovníka dojít na místo
+    const wellB = { id: wid, key: "well", name: "Studna", emoji: "⛲", terrain: wellTile.type, active: false, awaitingArrival:false, workerId:null };
+    // přímo přiřadíme volného člověka (pokud existuje), aby se hned vydal
+    const free = S.humans.find(h=>!h.role || h.role==="idle");
+    if(free){
+      wellB.workerId = free.id;
+      wellB.awaitingArrival = true;
+      free.role = "worker:"+wid;
+      free.targetX = wellTile.x; free.targetY = wellTile.y;
+      if(S.people.idle>0) S.people.idle--; // odečti z idle
+    }
+    S.buildings.push(wellB);
+  }
+}
+
+drawMap();
+placeCityHallAndWell();
+refreshBuildingsOnMap();
+// při startu hned přiřaď volného člověka ke studni (ať se vydá na cestu)
+updateActivity();
+renderStats();
+toast("Vítej! Začni sběrem nebo stavbou. Máš studnu!");
+// zobraz hned i lidi (h0)
+refreshHumansOnMap();
+S.startTime = performance.now();
+renderLegendSummary();
+
+function centerOnCityHall(){
+  const vp = document.querySelector('.mapViewport');
+  if(!vp) return;
+  const cityTile = tiles.find(t=>t.bId==='cityhall');
+  if(!cityTile) return;
+  const rect = mapEl.getBoundingClientRect();
+  // vypočítáme pozici dlaždice v px podle aktuální vykreslené velikosti
+  const scaleX = rect.width / W;
+  const scaleY = rect.height / H;
+  const tileCenterX = (cityTile.x*tileW + tileW/2)*scaleX;
+  const tileCenterY = (cityTile.y*tileH + tileH/2)*scaleY;
+  vp.scrollLeft = Math.max(0, tileCenterX - vp.clientWidth/2);
+  vp.scrollTop  = Math.max(0, tileCenterY - vp.clientHeight/2);
+}
+
+if(window.innerWidth < 900){
+  // počkáme krátce až se DOM ustálí
+  setTimeout(centerOnCityHall, 50);
+}
+
+/* =================== Klávesové zkratky =================== */
+window.addEventListener("keydown",(e)=>{
+  if(e.key==="g") { S.mode="gather"; toast("Režim ručního sběru"); }
+  if(e.key==="1") { S.mode="build:farm"; toast("Stavění: Farma"); }
+  if(e.key==="2") { S.mode="build:sawmill"; toast("Stavění: Pila"); }
+  if(e.key==="3") { S.mode="build:mine"; toast("Stavění: Důl"); }
+  if(e.key==="4") { S.mode="build:well"; toast("Stavění: Studna"); }
+  if(e.key==="h" || e.key==="H") { S.debugHumans=!S.debugHumans; renderStats(); toast(S.debugHumans?"Debug lidí: ON":"Debug lidí: OFF"); }
+});
+
+// toggle panelu na mobilech
+document.getElementById('menuToggle').addEventListener('click',()=>{
+  document.body.classList.toggle('panel-collapsed');
+});
+const centerBtn = document.getElementById('centerBtn');
+if(centerBtn){ centerBtn.addEventListener('click', centerOnCityHall); }
+
+document.getElementById('reloadBtn').addEventListener('click',()=> location.reload());
+
+function checkWin(){
+  if(S.won) return;
+  const R = S.res;
+  const ok = R.water>=100 && R.food>=100 && R.wood>=100 && R.stone>=100 && R.clay>=100 && R.iron>=100;
+  if(!ok) return;
+  S.won = true;
+  clearInterval(loopId);
+  const elapsedMs = performance.now() - S.startTime;
+  const totalSec = Math.floor(elapsedMs/1000);
+  const mm = String(Math.floor(totalSec/60)).padStart(2,'0');
+  const ss = String(totalSec%60).padStart(2,'0');
+  const msg = `Získal jsi 200 od každé suroviny za ${mm}:${ss}.`;
+  document.getElementById('winMsg').textContent = msg;
+  const ov = document.getElementById('winOverlay');
+  ov.style.display='flex';
+  toast('Výhra!');
+}
+</script>
+</body>
+</html>
